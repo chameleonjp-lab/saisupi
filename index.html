@@ -37,6 +37,13 @@
 <body>
   <main id="app" class="app" data-screen="home">
     <section id="home-screen" class="screen home-screen" aria-labelledby="game-title">
+      <div class="home-topbar">
+        <label class="language-field" for="language-select">
+          <span aria-hidden="true">🌐</span>
+          <span>言語</span>
+          <select id="language-select" aria-label="言語"></select>
+        </label>
+      </div>
       <div class="home-card">
         <p class="screen-kicker">サイコロの上面をそろえる</p>
         <h1 id="game-title">サイスピ</h1>
@@ -70,7 +77,6 @@
           >
           <small id="player-name-help">名前を入力すると、名前と記録がランキングに公開されます。空欄でも遊べます。</small>
         </label>
-        <label class="language-field">言語 <select id="language-select" aria-label="言語"></select></label>
         <p id="player-name-error" class="form-error" role="alert" hidden></p>
         <div class="home-actions">
           <button id="start-button" class="primary-button" type="button">ゲームを始める</button>
