@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   CATALOGS,
   LANGUAGES,
@@ -64,4 +65,15 @@ test('all languages share the finalized current result and canonical URL without
 test('explicit script language wins over region and unknown keys stay literal',()=>{
  assert.equal(resolveLanguage(null,{language:'zh-Hans-TW'}),'zh-Hans');
  assert.equal(t('toString'),'toString');assert.equal(t('__proto__'),'__proto__');
+});
+
+test('home keeps one translated native language picker in a safe-area top-left row before the game card', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  assert.equal([...html.matchAll(/id="language-select"/g)].length, 1);
+  assert.match(html, /id="home-screen"[^>]*>\s*<div class="home-topbar">[\s\S]*?<label class="language-field" for="language-select">[\s\S]*?<select id="language-select" aria-label="言語"><\/select>[\s\S]*?<\/div>\s*<div class="home-card">/);
+  assert.match(css, /\.home-screen\s*\{[^}]*grid-template-rows:\s*auto minmax\(min-content, 1fr\)[^}]*env\(safe-area-inset-left\)/);
+  assert.match(css, /\.home-topbar\s*\{[^}]*justify-self:\s*start/);
+  assert.match(css, /\.home-topbar \.language-field select\s*\{[^}]*min-height:\s*44px/);
+  for (const [lang] of LANGUAGES) assert.ok(CATALOGS[lang]['言語']?.trim(), lang);
 });
