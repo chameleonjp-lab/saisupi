@@ -73,9 +73,41 @@ input:focus-visible {
 .home-screen {
   display: grid;
   place-items: center;
+  grid-template-rows: auto minmax(min-content, 1fr);
+  row-gap: 16px;
   overflow: auto;
-  padding: max(24px, env(safe-area-inset-top)) 20px max(88px, env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right))
+    max(88px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
   overscroll-behavior: contain;
+}
+
+.home-topbar {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.home-topbar .language-field {
+  font-weight: 800;
+}
+
+.home-topbar .language-field select {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  border: 1px solid #607291;
+  border-radius: 12px;
+  color: #f6f0df;
+  background: #35445c;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.home-topbar .language-field select:focus-visible {
+  outline: 3px solid #f6bd3f;
+  outline-offset: 3px;
 }
 
 .home-card {
