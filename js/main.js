@@ -255,6 +255,8 @@ function setResultRecordMessage(text) {
 }
 
 function startPlayRecording(name, token) {
+  void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("saisupi")).catch(() => {});
+
   if (!name || rankingState.token !== token || rankingState.startRequested) return;
   rankingState.startRequested = true;
   if (!rankingClient) {
