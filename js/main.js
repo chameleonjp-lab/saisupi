@@ -16,10 +16,10 @@ import { MotionPreferences } from './motion-preferences.js';
 import { StartRequestGate } from './saisupi-startup.js';
 import {
   createHomeShareContent,
-  createResultShareContent,
   RESULT_SHARE_STATUSES,
   shareResult
 } from './saisupi-share.js';
+import {imageData,renderResultImage,resultSharePayload,resultXIntent,shareImageLabels} from './saisupi-share-image.js';
 import { RankingClient, RankingError, RANKING_CLIENT_VERSION } from './saisupi-ranking.js';
 import { SoundEffects } from './saisupi-sound-effects.js';
 import { checkWebGL2Support } from './webgl-support.js';
@@ -149,6 +149,7 @@ function showHome() {
   startPending = false;
   pointerStart = null;
   latestResult = null;
+  clearResultImage();
   game?.setActive(false);
   game?.dispose();
   game = null;
@@ -172,6 +173,7 @@ function showHome() {
 }
 
 function showGame(name) {
+  clearResultImage();
   activeGameTitle.textContent = name ? t('{name}のプレイ', {name}) : t('サイコロへ登る');
   homeScreen.hidden = true;
   resultScreen.hidden = true;
@@ -305,6 +307,7 @@ async function syncResultRanking(snapshot, token) {
         refreshPendingResults();
         if (token !== roundToken) return;
         resultBestScore.textContent = formatRankingScore(state.submission.bestScore);
+        prepareResultImage();
         setResultRecordMessage(
           state.submission.isNewBest
             ? t('自己ベストを更新し、ランキングへ登録しました')
@@ -372,6 +375,7 @@ function showResult(snapshot, token) {
   app.dataset.screen = 'result';
   app.dataset.resultType = retired ? 'retired' : 'clear';
   retireButton.disabled = true;
+  prepareResultImage();
   void syncResultRanking(latestResult, token);
 }
 
@@ -500,6 +504,7 @@ function retireGame() {
   rankingState = createRankingState();
   const token = roundToken;
   latestResult = null;
+  clearResultImage();
   game.setActive(false);
   showResult(Object.freeze({ ...game.getSnapshot(), retired: true }), token);
 }
@@ -513,6 +518,7 @@ function replayGame() {
   rankingState = createRankingState();
   const token = roundToken;
   latestResult = null;
+  clearResultImage();
   showGame(currentPlayerName);
   game.reset();
   game.setActive(true);
@@ -628,28 +634,89 @@ async function handleHomeShare() {
   }
 }
 
+const resultImageSave=document.querySelector('#result-image-save');
+const resultShareFallback=document.querySelector('#result-share-fallback');
+let imageGeneration=0;
+let resultImage=null;
+let resultShareBusy=false;
+
+function clearResultImage() {
+  imageGeneration+=1;
+  resultShareBusy=false;
+  if(resultImage) URL.revokeObjectURL(resultImage.objectUrl);
+  resultImage=null;
+  resultImageSave.hidden=true;
+  resultImageSave.removeAttribute('href');
+  resultShareFallback.hidden=true;
+  resultShareFallback.value='';
+  resultShareButton.disabled=true;
+}
+
+function prepareResultImage() {
+  if(app.dataset.screen !== 'result' || !latestResult)return;
+  clearResultImage();
+  resultShareStatus.textContent='';
+  const generation=imageGeneration;
+  const submission=rankingState.submission;
+  const data=imageData({
+    result:latestResult,name:currentPlayerName,best:submission?.bestScore,newBest:submission?.isNewBest===true,
+  });
+  void renderResultImage(data).then(blob=>{
+    if(generation!==imageGeneration)return;
+    const file=new File([blob],'saisupi-result.png',{type:'image/png'});
+    const objectUrl=URL.createObjectURL(blob);
+    resultImage={objectUrl,payload:resultSharePayload(data,file,SAISUPI_GAME_URL)};
+    resultImageSave.href=objectUrl;
+    resultImageSave.textContent=shareImageLabels()[0];
+    resultImageSave.hidden=false;
+    resultShareButton.disabled=false;
+  }).catch(()=>{
+    if(generation!==imageGeneration)return;
+    resultShareButton.disabled=false;
+    resultShareStatus.textContent=shareImageLabels()[2];
+  });
+}
+
 async function handleResultShare() {
-  if (app.dataset.screen !== 'result' || !latestResult) return;
-  resultShareStatus.textContent = '';
-  try {
-    const content = createResultShareContent({
-      result: latestResult,
-      pageUrl: SAISUPI_GAME_URL || window.location.href
-    });
-    const status = await shareResult(content);
-    const fallback = document.querySelector('#result-share-fallback');
-    fallback.value = content.copyText;
-    fallback.hidden = status !== RESULT_SHARE_STATUSES.FAILED;
-    resultShareStatus.textContent = {
-      [RESULT_SHARE_STATUSES.SHARED]: t('Xの投稿画面を開きました'),
-      [RESULT_SHARE_STATUSES.COPIED]: t('結果のシェア文をコピーしました'),
-      [RESULT_SHARE_STATUSES.CANCELLED]: t('共有をキャンセルしました'),
-      [RESULT_SHARE_STATUSES.FAILED]: t('下のシェア文を選択してコピーできます')
-    }[status];
-  } catch (error) {
-    console.error(error);
-    resultShareStatus.textContent = t('下のシェア文を選択してコピーできます');
+  if(app.dataset.screen!=='result'||!latestResult||resultShareBusy)return;
+  if(!resultImage){prepareResultImage();return;}
+  const generation=imageGeneration;
+  const {payload}=resultImage;
+  resultShareStatus.textContent='';
+  let shareable=false;
+  try { shareable=typeof navigator.share==='function'&&navigator.canShare?.(payload)===true; } catch {}
+  const intent=resultXIntent(payload.text,payload.url);
+  if(shareable){
+    resultShareBusy=true;
+    resultShareButton.disabled=true;
+    try {
+      await navigator.share(payload);
+    } catch(error) {
+      if(generation!==imageGeneration)return;
+      if(error?.name==='AbortError'){
+        resultShareStatus.textContent=t('共有をキャンセルしました');
+        return;
+      }
+      // An asynchronous native failure can lose user activation; a visible retry link is provided below.
+      resultImageSave.click();
+      showResultShareFallback(payload,intent,true);
+    } finally {
+      if(generation===imageGeneration){resultShareBusy=false;resultShareButton.disabled=false;}
+    }
+    return;
   }
+  resultImageSave.click();
+  window.open(intent,'_blank','noopener,noreferrer');
+  showResultShareFallback(payload,intent,true);
+}
+
+function showResultShareFallback(payload,intent,show) {
+  resultShareFallback.value=`${payload.text}\n${payload.url}`;
+  resultShareFallback.hidden=!show;
+  const link=document.createElement('a');
+  link.href=intent; link.target='_blank';link.rel='noopener noreferrer';
+  link.textContent=t('Xでシェア');
+  resultShareStatus.replaceChildren(`${shareImageLabels()[1]} `,link);
 }
 
 function renderSoundToggle(snapshot = soundEffects.getSnapshot()) {
@@ -752,9 +819,7 @@ languageSelect.addEventListener('change', () => {
   if(game){updateFromSnapshot(game.getSnapshot());activeGameTitle.textContent=currentPlayerName?t('{name}のプレイ',{name:currentPlayerName}):t('サイコロへ登る');}
   const homeFallback=document.querySelector('#home-share-fallback');
   if(!homeFallback.hidden)homeFallback.value=createHomeShareContent({pageUrl:SAISUPI_GAME_URL}).copyText;
-  const resultFallback=document.querySelector('#result-share-fallback');
-  if(latestResult&&!resultFallback.hidden)resultFallback.value=createResultShareContent({result:latestResult,pageUrl:SAISUPI_GAME_URL}).copyText;
-  if(latestResult) { resultScore.textContent=latestResult.retired?t('リタイア'):formatTime(latestResult.scoreCentiseconds);renderTargetDetails(latestResult);if(rankingState.ranking)renderRankingRows(rankingState.ranking);if(rankingState.submission)resultBestScore.textContent=formatTime(rankingState.submission.bestScore); }
+  if(latestResult) { resultScore.textContent=latestResult.retired?t('リタイア'):formatTime(latestResult.scoreCentiseconds);renderTargetDetails(latestResult);if(rankingState.ranking)renderRankingRows(rankingState.ranking);if(rankingState.submission)resultBestScore.textContent=formatTime(rankingState.submission.bestScore); prepareResultImage(); }
 });
 refreshStaticLanguage();renderSoundToggle();
 

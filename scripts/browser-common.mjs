@@ -1,7 +1,7 @@
 // UI/state integration fixture. The 3D renderer is replaced, never production data.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import {isolateBrowserNetwork} from './browser-network-safety.mjs';
@@ -28,7 +28,7 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const type = process.env.PW_BROWSER === 'webkit' ? webkit : chromium;
-const browser = await type.launch();
+const browser = await type.launch(process.env.CHROMIUM_PATH && type === chromium ? {executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']} : {});
 const fixture = `export class WebGLSaisupi {
  constructor(canvas,callbacks){this.callbacks=callbacks;this.snapshot={phase:'RUNNING',elapsedMs:12340,scoreCentiseconds:1234,completedTargetCount:0,targetCount:10,targetTimings:[]};window.fixture=this;}
  setActive(value){this.active=value;}getSnapshot(){return this.snapshot;}dispose(){}resize(){}reset(){this.snapshot={...this.snapshot,scoreCentiseconds:1234,completedTargetCount:0};}setSize(){}
@@ -124,6 +124,120 @@ try {
   await page.waitForFunction(
     () => document.querySelector('#language-select').options.length === 15
   );
+  if(process.env.RESULT_IMAGE_TEST === '1') {
+    const artifact=resolve(root,'test-artifacts/result-image');
+    await mkdir(artifact,{recursive:true});
+    const readResult=async()=>page.evaluate(()=>({
+      score:document.querySelector('#result-score').textContent,
+      name:document.querySelector('#result-player-name').textContent,
+      cleared:document.querySelector('#result-cleared').textContent,
+      best:document.querySelector('#result-best-score').textContent,
+      times:[...document.querySelectorAll('#result-detail-list li strong')].map(e=>e.textContent),
+    }));
+    await page.evaluate(async()=>{
+      window.recordedCanvas=[];
+      window.recordedModels=[];
+      const c=CanvasRenderingContext2D.prototype;
+      const original=c.fillText;
+      c.fillText=function(value,...args){
+        if(this.canvas.width===1200 && this.canvas.height===1060)window.recordedCanvas.push(value);
+        return original.call(this,value,...args);
+      };
+      const originalDraw=c.drawImage;
+      c.drawImage=function(image,...args){
+        if(this.canvas.width===1200&&this.canvas.height===1060&&image.src)window.recordedModels.push({src:image.src,width:image.naturalWidth,height:image.naturalHeight});
+        return originalDraw.call(this,image,...args);
+      };
+      window.shareCalls=[];
+      window.canShareCalls=[];
+      window.shareBehavior='cancel';
+      Object.defineProperty(navigator,'canShare',{configurable:true,value:payload=>{
+        window.canShareCalls.push({text:payload.text,url:payload.url,title:payload.title,fileType:payload.files?.[0]?.type});
+        return window.shareBehavior!=='unsupported';
+      }});
+      Object.defineProperty(navigator,'share',{configurable:true,value:async payload=>{
+        window.shareCalls.push({text:payload.text,url:payload.url,size:payload.files?.[0]?.size,fileType:payload.files?.[0]?.type});
+        if(window.shareBehavior==='cancel')throw new DOMException('test only','AbortError');
+        if(window.shareBehavior==='error')throw new DOMException('test only','NotAllowedError');
+      }});
+    });
+    const oldName='長い名前テストプレイヤー１８文字サイスピ';
+    await page.fill('#player-name-input',oldName);
+    await page.click('#start-button');
+    await page.waitForFunction(()=>window.fixture?.active);
+    await page.evaluate(()=>window.fixture.finish());
+    await page.waitForFunction(()=>document.querySelector('#result-record-message').textContent.includes('更新'));
+    await page.waitForSelector('#result-image-save:not([hidden])');
+    const saveEvidence = async (variant) => {
+      const dom=await readResult();
+      const png=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(document.querySelector('#result-image-save').href)).arrayBuffer())));
+      const bytes=Buffer.from(png);
+      assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+      assert.equal(bytes.readUInt32BE(16),1200);assert.equal(bytes.readUInt32BE(20),1060);
+      const painted=await page.evaluate(()=>window.recordedCanvas.slice(-30));
+      const models=await page.evaluate(()=>window.recordedModels.at(-1));
+      assert.ok(models.src.endsWith('/assets/result-share-models.png'));
+      assert.equal(models.width,672);assert.equal(models.height,396);
+      for(const expected of [...Object.values(dom).slice(0,4),...dom.times])assert.ok(painted.includes(expected),String(expected));
+      await writeFile(resolve(artifact,variant+'-share.png'),bytes);
+      const result=page.locator('.result-card');
+      const height=(await result.boundingBox()).height;
+      const view=page.viewportSize();
+      await page.setViewportSize({width:view.width,height:Math.ceil(height)+200});
+      await page.evaluate(()=>{document.querySelector('#result-screen').scrollTop=0;});
+      await result.screenshot({path:resolve(artifact,variant+'-full-result.png')});
+      await page.setViewportSize(view);
+      await writeFile(resolve(artifact,variant+'-result.json'),JSON.stringify(dom,null,2));
+    };
+    await saveEvidence('ja-clear-pb-portrait');
+    const oldUrl=await page.locator('#result-image-save').getAttribute('href');
+    await page.click('#result-share-button');
+    await page.waitForFunction(()=>document.querySelector('#result-share-status').textContent.includes('キャンセル'));
+    assert.equal(await page.evaluate(()=>window.shared.length),0);
+    assert.equal(await page.evaluate(()=>window.shareCalls.length),1);
+    assert.equal(await page.evaluate(()=>window.shareCalls[0].fileType),'image/png');
+    assert.equal(await page.evaluate(()=>window.canShareCalls[0].url),'https://chameleonjp-lab.github.io/saisupi/');
+    await page.evaluate(()=>window.shareBehavior='unsupported');
+    const [download]=await Promise.all([page.waitForEvent('download'),page.click('#result-share-button')]);
+    assert.equal(download.suggestedFilename(),'saisupi-result.png');
+    assert.equal(await page.evaluate(()=>window.shareCalls.length),1);
+    assert.equal(await page.evaluate(()=>window.shared.length),1);
+    assert.match(await page.evaluate(()=>window.shared[0]),/^https:\/\/x\.com\/intent\/post\?/);
+    await page.click('#result-replay-button');
+    assert.equal(await page.locator('#result-image-save').getAttribute('href'),null);
+    assert.equal(await page.evaluate(async src=>{try{return(await fetch(src)).ok;}catch{return false;}},oldUrl),false);
+    await page.evaluate(()=>{
+      const f=window.fixture;f.snapshot={...f.snapshot,phase:'RUNNING',elapsedMs:6120,scoreCentiseconds:612,completedTargetCount:3,targetTimings:[{index:1,completed:true,scoreCentiseconds:101},{index:2,completed:true,scoreCentiseconds:245},{index:3,completed:true,scoreCentiseconds:543}]};
+    });
+    await page.click('#retire-button');
+    await page.waitForSelector('#result-image-save:not([hidden])');
+    await saveEvidence('ja-retired-portrait');
+    await page.evaluate(()=>{
+      const el=document.querySelector('#language-select');el.value='fr';el.dispatchEvent(new Event('change'));
+    });
+    await page.setViewportSize({width:700,height:402});
+    await page.waitForSelector('#result-image-save:not([hidden])');
+    await saveEvidence('fr-retired-landscape');
+    await page.evaluate(()=>window.shareBehavior='error');
+    await page.click('#result-share-button');
+    await page.waitForSelector('#result-share-status a');
+    assert.equal(await page.evaluate(()=>window.shared.length),1,'native error does not open a popup asynchronously');
+    assert.equal(await page.locator('#result-share-status a').getAttribute('rel'),'noopener noreferrer');
+    await page.click('#result-home-button');
+    await page.selectOption('#language-select','de');
+    await page.fill('#player-name-input','');
+    await page.click('#start-button');
+    await page.waitForFunction(()=>window.fixture?.active);
+    await page.evaluate(()=>{
+      window.fixture.snapshot.scoreCentiseconds=100000000;
+      window.fixture.finish();
+    });
+    await page.waitForFunction(()=>document.querySelector('#result-best-score').textContent==='—');
+    await page.waitForSelector('#result-image-save:not([hidden])');
+    await saveEvidence('de-large-clear-landscape');
+    assert.deepEqual(errors,[]);
+    console.log('Result image cases passed',artifact);
+  } else {
   await checkAncestorDetection(page);
   for (const [lang] of LANGUAGES) {
     await page.selectOption('#language-select', lang);
@@ -160,9 +274,7 @@ try {
     assert.equal(await page.locator('#result-ranking-list li strong').nth(1).textContent(), '1.');
     await checkShareTarget(page,'#result-share-button',{language:lang,screen:'result',engine:type.name()});
     assert.ok(
-      (await page.evaluate(() => new URL(window.shared.at(-1)).searchParams.get('text'))).includes(
-        'https://chameleonjp-lab.github.io/saisupi/'
-      )
+      (await page.evaluate(() => new URL(window.shared.at(-1)).searchParams.get('url'))) === 'https://chameleonjp-lab.github.io/saisupi/'
     );
     await page.click('#result-home-button');
   }
@@ -262,6 +374,7 @@ try {
     `${type.name()}: all15 UI/share fixtures, anonymous/name snapshot/lost ACK/reload, top30 ties, safe text, off/0 and language persistence passed; 3D renderer simulated`
   );
   await context.close();
+  }
 } finally {
   await browser.close();
   await new Promise((r) => server.close(r));
