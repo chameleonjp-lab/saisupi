@@ -113,3 +113,24 @@ test('storage getter failure does not switch off staged capture or mint a second
  assert.equal(warnings,1);
  capture.dispose();
 });
+
+test('async collector confirmation survives rejected acknowledgement without a fresh ID',async()=>{
+ const f=fixture(), seen=[];
+ let acknowledge=false, syncCalls=0;
+ const seed=success(seen,false).recordPlayStart;
+ const durable=async (slug='',o={id:'',startedAt:0,legacyOwned:false})=>{
+   seen.push({slug,...o}); return acknowledge;
+ };
+ const recordPlayStart=Object.assign(()=>{syncCalls++;return false;},{batchOnlyProtocol:seed.batchOnlyProtocol,durable});
+ const game=open(f,()=>({recordPlayStart}));
+ game.recordStart();await game.resume();
+ assert.equal(syncCalls,0);
+ assert.equal(f.committed.size,1);
+ acknowledge=true;
+ await game.resume();
+ assert.equal(f.committed.size,0);
+ assert.deepEqual(seen,[
+   {slug:'saisupi',id,startedAt:time,legacyOwned:true},
+   {slug:'saisupi',id,startedAt:time,legacyOwned:true},
+ ]);
+});
