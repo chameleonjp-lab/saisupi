@@ -19,7 +19,7 @@ const server = http.createServer(async (req, res) => {
   try {
     res.setHeader(
       'content-type',
-      { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[extname(file)] ||
+      { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' }[extname(file)] ||
         'application/octet-stream'
     );
     res.end(await readFile(file));

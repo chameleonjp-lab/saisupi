@@ -1,3 +1,4 @@
+import { createSaisupiStartCapture } from "./start-capture.js";
 import {validSnapshot,saveSnapshot,submitDurableResult} from './saisupi-result.js';
 import {createSubmissionId, validSubmissionId, queueResult, readOutbox, hasUnverifiedEntries, acknowledgeResult} from './saisupi-outbox.js';
 import { t, formatTime, initLanguage, getLanguage, setLanguage, LANGUAGES, CATALOGS, bindStaticTranslations } from './i18n/index.js';
@@ -256,8 +257,17 @@ function setResultRecordMessage(text) {
   resultRecordMessage.textContent = text;
 }
 
+const sharedStartCapture = createSaisupiStartCapture();
+let lastSharedStartToken;
 function startPlayRecording(name, token) {
-  void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("saisupi")).catch(() => {});
+  if (sharedStartCapture.enabled) {
+    if (token === roundToken && token !== lastSharedStartToken) {
+      lastSharedStartToken = token;
+      sharedStartCapture.recordStart();
+    }
+  } else {
+    void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("saisupi")).catch(() => {});
+  }
 
   if (!name || rankingState.token !== token || rankingState.startRequested) return;
   rankingState.startRequested = true;
