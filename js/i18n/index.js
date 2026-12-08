@@ -51,10 +51,16 @@ export const LANGUAGE_KEY = 'saisupi.language.v1';
 const LOCALES = { 'zh-Hans': 'zh-CN', 'zh-Hant': 'zh-TW' };
 let language = 'ja';
 export function languageFromTag(tag) {
-  const value = String(tag ?? '').toLowerCase();
-  if (value.startsWith('zh')) { if(value.includes('hans'))return 'zh-Hans';if(value.includes('hant'))return 'zh-Hant';return /tw|hk|mo/.test(value)?'zh-Hant':'zh-Hans'; }
-  if (value.startsWith('pt')) return 'pt-BR';
-  return LANGUAGES.find(([key]) => key === value || value.startsWith(key + '-'))?.[0] ?? null;
+  if (typeof tag !== 'string') return null;
+  let locale;
+  try { locale = new Intl.Locale(tag.trim().replaceAll('_', '-')); }
+  catch { return null; }
+  if (locale.language === 'zh') {
+    if (locale.script) return locale.script === 'Hant' ? 'zh-Hant' : 'zh-Hans';
+    return ['TW', 'HK', 'MO'].includes(locale.region) ? 'zh-Hant' : 'zh-Hans';
+  }
+  if (locale.language === 'pt') return 'pt-BR';
+  return Object.hasOwn(CATALOGS, locale.language) ? locale.language : null;
 }
 export function resolveLanguage(saved, nav = {}) {
   if (Object.hasOwn(CATALOGS, saved)) return saved;

@@ -77,3 +77,13 @@ test('home keeps one translated native language picker in a safe-area top-left r
   assert.match(css, /\.home-topbar \.language-field select\s*\{[^}]*min-height:\s*44px/);
   for (const [lang] of LANGUAGES) assert.ok(CATALOGS[lang]['言語']?.trim(), lang);
 });
+
+test('private-use subtags do not change Chinese script or match language prefixes', () => {
+  assert.equal(resolveLanguage(null, { languages: ['zh-x-hant'] }), 'zh-Hans');
+  assert.equal(resolveLanguage(null, { languages: ['zh-hant-hk-x-hans'] }), 'zh-Hant');
+  assert.equal(resolveLanguage(null, { languages: ['zh-x-mo'] }), 'zh-Hans');
+  assert.equal(resolveLanguage(null, { languages: ['ptolemy', 'fr-CA'] }), 'fr');
+  assert.equal(resolveLanguage(null, { languages: ['zh--HK', 'ko-KR'] }), 'ko');
+  assert.equal(resolveLanguage(null, { language: 'pt_BR' }), 'pt-BR');
+  assert.equal(resolveLanguage('it', { languages: ['zh-TW'] }), 'it');
+});
