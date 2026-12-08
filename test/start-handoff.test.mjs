@@ -38,3 +38,18 @@ test('default OFF, stale receiver and negative acknowledgements never lose the o
   await make(()=>mock(handed,true),true).resume();
   assert.equal(storage.size,0); assert.deepEqual(handed[0],handed[1]);
 });
+
+test('same-tab recovery escapes repeated cached import failures', async()=>{
+ const storage=new Storage(), handed=[], seen=new Set();
+ const client=makeStartHandoff({slug:'saisupi',host,storage,newId:()=>ID,now:()=>time,enabled:true,load(attempt){
+   if(seen.has(attempt)) throw Error('cached failure');
+   seen.add(attempt);
+   if(seen.size<=7)throw Error('temporary outage');
+   return mock(handed);
+ }});
+ assert.equal(client.recordStart(),ID);
+ for(let i=0;i<8;i++)await client.resume();
+ assert.equal(seen.size,8);
+ assert.equal(storage.size,0);
+ assert.deepEqual(handed,[{slug:'saisupi',id:ID,startedAt:time,legacyOwned:true}]);
+});
