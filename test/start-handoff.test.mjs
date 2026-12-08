@@ -56,3 +56,28 @@ test('same-tab recovery escapes repeated cached import failures', async()=>{
  assert.equal(storage.size,0);
  assert.deepEqual(handed,[{slug:'saisupi',id:ID,startedAt:time,legacyOwned:true}]);
 });
+
+
+test('staged receipt never falls back to V1, including a reopened OFF page',async()=>{
+ const storage=new Storage(), sent=[], slug='saisupi';
+ const legacy='chameleonjp-lab:pre-client-start:v1:'+slug+':';
+ const batch='chameleonjp-lab:pre-client-start:v2:'+slug+':';
+ const prior='12345678-1234-4123-8123-123456789abd';
+ storage.setItem(legacy+prior,JSON.stringify({slug,id:prior,startedAt:time-1000}));
+ storage.setItem('sibling-save','preserved');
+ const params={slug,host,storage,newId:()=>ID,now:()=>time,enabled:true};
+ const older=mock(sent);
+ const initial=makeStartHandoff({...params,batchMode:'default',load:()=>older});
+ initial.recordStart(); await initial.resume();
+ await makeStartHandoff({...params,load:()=>older}).resume();
+ assert.equal(storage.getItem(batch+ID)!==null,true);
+ assert.equal(storage.getItem(legacy+ID),null);
+ assert.deepEqual(sent,[{slug,id:prior,startedAt:time-1000,legacyOwned:true}]);
+ const modern=Object.assign(()=>assert.fail('batch cannot use synchronous handoff'),{
+  batchOnlyProtocol:1,durable:async(g,options)=>{sent.push({slug:g,...options});return true;}
+ });
+ await makeStartHandoff({...params,load:()=>({recordPlayStart:modern})}).resume();
+ assert.deepEqual(sent[1],{slug,id:ID,startedAt:time,mode:'default',requireBatch:true});
+ assert.equal(storage.getItem(batch+ID),null);
+ assert.equal(storage.getItem('sibling-save'),'preserved');
+});
