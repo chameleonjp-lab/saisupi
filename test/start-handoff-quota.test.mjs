@@ -136,3 +136,32 @@ test('async collector confirmation survives rejected acknowledgement without a f
    {slug:'saisupi',id,startedAt:time,legacyOwned:true},
  ]);
 });
+
+for (const failedVersion of ['v1','v2']) {
+ test('an incomplete '+failedVersion+' ownership snapshot retains all records and retries the independent one',async()=>{
+  const f=fixture(), seen=[];
+  const prefix='chameleonjp-lab:pre-client-start:';
+  const legacy=prefix+'v1:saisupi:', staged=prefix+'v2:saisupi:';
+  const independent='43215678-1234-4123-8123-123456789abc';
+  f.committed.set(legacy+id,JSON.stringify({id,slug:'saisupi',startedAt:time}));
+  f.committed.set(staged+id,JSON.stringify({id,slug:'saisupi',startedAt:time,mode:'default'}));
+  f.committed.set(staged+independent,JSON.stringify({id:independent,slug:'saisupi',startedAt:time,mode:'default'}));
+  const list=f.backup.list;
+  let unavailable=true;
+  f.backup.list=async key=>{
+    if(unavailable&&key===(failedVersion==='v1'?legacy:staged))throw Error('temporarily unavailable');
+    return list(key);
+  };
+  const receiver=success(seen);
+  Object.assign(receiver.recordPlayStart,{durable:async (slug,opts)=>{seen.push({slug,...opts});return true;}});
+  const game=open(f,()=>receiver);
+  await game.resume();
+  assert.equal(f.committed.size,3);
+  assert.deepEqual(seen,[]);
+  unavailable=false;
+  await game.resume();
+  await game.resume();
+  assert.deepEqual([...f.committed.keys()],[legacy+id,staged+id]);
+  assert.deepEqual(seen,[{slug:'saisupi',id:independent,startedAt:time,mode:'default',requireBatch:true}]);
+ });
+}

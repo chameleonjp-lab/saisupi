@@ -65,6 +65,8 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
           return local.filter(x => !keys.has((x.batch ? prefix : staged) + x.row.id));
         }
         const stores = await Promise.allSettled([prefix, staged].map(key => Promise.resolve().then(() => backup.list(key))));
+        // A partial read can hide the same ID in the other route. Retry without acknowledging either copy.
+        if (stores.some(result => result.status !== 'fulfilled')) return [];
         const unique = new Map(local.map(x => [x.key, x]));
         const conflicts = new Set();
         for (const {key, raw} of stores.flatMap(result => result.status === 'fulfilled' ? result.value : [])) {
