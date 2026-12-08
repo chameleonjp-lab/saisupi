@@ -44,11 +44,14 @@ test('same-tab recovery escapes repeated cached import failures', async()=>{
  const client=makeStartHandoff({slug:'saisupi',host,storage,newId:()=>ID,now:()=>time,enabled:true,load(attempt){
    if(seen.has(attempt)) throw Error('cached failure');
    seen.add(attempt);
+   if(seen.size===1)return {recordPlayStart(){throw Error('obsolete receiver must not be called');}};
    if(seen.size<=7)throw Error('temporary outage');
    return mock(handed);
  }});
  assert.equal(client.recordStart(),ID);
  for(let i=0;i<8;i++)await client.resume();
+ assert.equal(seen.size,8);
+ await Promise.all([client.resume(),client.resume(),client.resume()]);
  assert.equal(seen.size,8);
  assert.equal(storage.size,0);
  assert.deepEqual(handed,[{slug:'saisupi',id:ID,startedAt:time,legacyOwned:true}]);
