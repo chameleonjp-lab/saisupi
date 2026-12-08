@@ -66,7 +66,9 @@ for (const delayAt of ['empty snapshot', 'module import', 'second snapshot']) {
     const backup = {
       async put() { throw Error('unexpected backup write'); },
       async removeIfEqual() {},
-      async list() {
+      async list(prefix) {
+        // Each logical recovery snapshot now checks both namespaces.
+        if (!prefix.startsWith('chameleonjp-lab:pre-client-start:v1:')) return [];
         reads++;
         if ((delayAt === 'empty snapshot' && reads === 1) || (delayAt === 'second snapshot' && reads === 2)) {
           entered.open(); await paused.promise;
