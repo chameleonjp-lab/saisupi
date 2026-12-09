@@ -81,3 +81,30 @@ test('staged receipt never falls back to V1, including a reopened OFF page',asyn
  assert.equal(storage.getItem(batch+ID),null);
  assert.equal(storage.getItem('sibling-save'),'preserved');
 });
+
+for (const existing of ['v1', 'v2']) {
+  test('an existing ' + existing + ' receipt prevents a second local copy on the other route', async () => {
+    const current = new Map();
+    const uuid = 'abcdef01-1234-4123-8123-123456789abc';
+    const slug = 'saisupi';
+    const priorTime = 1765056000000;
+    const key = 'chameleonjp-lab:pre-client-start:' + existing + ':' + slug + ':' + uuid;
+    const raw = JSON.stringify({id:uuid,slug,startedAt:priorTime,...(existing==='v2' ? {mode:'default'} : {})});
+    current.set(key, raw);
+    const store = {
+      get length(){return current.size;}, key:(index=0)=>[...current.keys()][index] ?? null,
+      getItem:(k='')=>current.get(k)??null, setItem:(k='',v='')=>{current.set(k,v);}, removeItem:(k='')=>{current.delete(k);},
+    };
+    const handed = [];
+    const receiver=Object.assign(()=>assert.fail('expected durable handoff'),{
+      batchOnlyProtocol:1,durable:async (_slug='',payload={})=>{handed.push(payload);return false;},
+    });
+    const client=makeStartHandoff({slug,host,storage:store,newId:()=>uuid,now:()=>priorTime+3000,
+      enabled:true,batchMode:existing==='v1'?'default':undefined,load:()=>({recordPlayStart:receiver})});
+    assert.equal(client.recordStart(),null);
+    await client.resume();
+    assert.deepEqual([...current.entries()],[[key,raw]]);
+    const options=existing==='v1'?{legacyOwned:true}:{mode:'default',requireBatch:true};
+    assert.deepEqual(handed,[{id:uuid,startedAt:priorTime,...options}]);
+  });
+}
