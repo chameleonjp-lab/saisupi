@@ -9,11 +9,12 @@ try{
  const c=await browser.newContext({serviceWorkers:'block'});
  const unexpected=[];
  await c.routeWebSocket('**/*',ws=>ws.close());
- let available=false;
+ let available=false, legacyLoads=0;
  await c.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin!==origin){unexpected.push(u.pathname);return r.abort();}
   if(u.pathname==='/chameleonjp_lab/play-start.js') {
+   legacyLoads++;
    if(!available)return r.abort();
    return r.fulfill({contentType:'text/javascript',body:`
     export const recordPlayStart=Object.assign(()=>{throw Error('expected durable');},{
@@ -93,6 +94,35 @@ try{
  assert.equal(await restoredNormal.evaluate(()=>window.calls.length),1);
  assert.deepEqual(unexpected,[]);
  await restoredNormal.close();
+ // Same open page, no focus or online event, crossing JST midnight during retry.
+ available=false;
+ const live=await c.newPage();
+ await live.clock.install({time:at});
+ await live.goto(origin+'/saisupi/');
+ const before=legacyLoads;
+ await live.evaluate(async()=>{
+  const {createSaisupiStartCapture}=await import('/start-capture.js');
+  window.capture=createSaisupiStartCapture({preserveLegacy:true});
+  window.capture.recordStart();
+ });
+ for(let n=0;n<40&&legacyLoads===before;n++)await new Promise(r=>setTimeout(r,25));
+ assert.equal(legacyLoads,before+1,'initial load is attempted once');
+ await live.clock.runFor(14000);
+ assert.equal(legacyLoads,before+1,'no tight-loop retry');
+ await live.clock.runFor(2500);
+ for(let n=0;n<40&&legacyLoads<before+2;n++)await new Promise(r=>setTimeout(r,25));
+ assert.equal(legacyLoads,before+2,'same tab retries after the first delay');
+ available=true;
+ await live.clock.runFor(25000);
+ assert.equal(legacyLoads,before+2,'second retry uses a longer delay');
+ await live.clock.runFor(10000);
+ await live.waitForFunction(()=>window.calls?.length===1);
+ assert.deepEqual(await live.evaluate(()=>window.calls.map(x=>[x.legacyOwned,new Date(x.startedAt+9*3600_000).toISOString().slice(0,10)])),[[true,'2026-12-07']]);
+ await live.clock.runFor(80000);
+ assert.equal(legacyLoads,before+3,'acknowledged receipt does not schedule another load');
+ assert.equal(await live.evaluate(()=>window.calls.length),1,'acknowledged receipt is never sent again');
+ await live.close();
+ console.log('PASS same-open-page retry waits 15s then 30s and stops after one legacy handoff');
  console.log('PASS live legacy route retains a start under denied storage and import failure, transfers original ID/day once after reopening');
  console.log('PASS real IndexedDB retains the staged start through denied storage and an old receiver, drains the exact row after OFF reopen');
 }finally{await browser.close();}

@@ -21,7 +21,7 @@ export function createSaisupiStartCapture({ host = globalThis, enabled = ENABLE_
   const client = makeStartHandoff({
     // Existing live traffic stays legacy-owned; this option does not enroll a batch mode.
     slug: "saisupi", host, storage, enabled: true, backup: createStartBackup(host, "saisupi"),
-    newId: () => host.crypto.randomUUID(), now: () => Date.now(),
+    newId: () => host.crypto.randomUUID(), now: () => Date.now(), retryPending: legacyPage,
     load(attempt) {
       const path = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
       return import(/* @vite-ignore */ (attempt ? path + "?saisupi-resume=" + attempt : path));
@@ -39,6 +39,7 @@ export function createSaisupiStartCapture({ host = globalThis, enabled = ENABLE_
       if (!client.recordStart()) host.dispatchEvent(new host.CustomEvent("lab-play-count-warning", { detail: { code: "saisupi_start_save_failed" } }));
     },
     dispose() {
+      client.dispose();
       host.removeEventListener("online", incoming);
       host.removeEventListener("pageshow", incoming);
       host.document?.removeEventListener("visibilitychange", visible);
