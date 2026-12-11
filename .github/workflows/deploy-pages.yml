@@ -26,6 +26,8 @@ jobs:
       - run: PW_BROWSER=webkit npm run test:browser
       - run: npm run test:browser:real
       - run: PW_BROWSER=webkit npm run test:browser:real
+      - run: node test/play-start-game-boundary.browser.mjs
+      - run: PW_BROWSER=webkit node test/play-start-game-boundary.browser.mjs
       - name: Preserve isolated sharing screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
