@@ -86,5 +86,33 @@ try{
  assert.deepEqual(unexpected,[]);
  await context.close();
  }
+ {
+ const context=await browser.newContext({serviceWorkers:'block'});
+ const page=await context.newPage();
+ const unexpected=await routeFixtures(context);
+ await page.goto(origin);
+ const safe='10000000-0000-4000-8000-000000000072';
+ const result=await page.evaluate(async({id,initial,legacy,safe})=>{
+  const {createStartBackup}=await import('/start-backup.mjs');
+  const {makeStartHandoff}=await import('/start-handoff.mjs');
+  const backup=createStartBackup(window,'saisupi');
+  const row=JSON.stringify({id,slug:'saisupi',startedAt:initial});
+  await backup.put(legacy,row);
+  const rival='chameleonjp-lab:pre-client-start:v2:saisupi:'+id;
+  const local='chameleonjp-lab:pre-client-start:v1:saisupi:'+safe;
+  localStorage.setItem(rival,JSON.stringify({id,slug:'saisupi',startedAt:initial+1,mode:'default'}));
+  localStorage.setItem(local,JSON.stringify({id:safe,slug:'saisupi',startedAt:initial+2}));
+  const submitted=[];
+  const client=makeStartHandoff({slug:'saisupi',host:window,storage:localStorage,backup,enabled:true,retryPending:true,now:Date.now,newId:()=>safe,
+    load:async()=>({recordPlayStart:Object.assign(()=>false,{batchOnlyProtocol:1,durable:async(slug,data)=>{submitted.push({slug,...data});return true;}})})
+  });
+  await client.resume();
+  client.dispose();
+  return {submitted,old:(await backup.list(legacy)).length,rival:JSON.parse(localStorage.getItem(rival)),safe:localStorage.getItem(local)};
+ },{id,initial,legacy,safe});
+ assert.deepEqual(result,{submitted:[{slug:'saisupi',id:safe,startedAt:initial+2,legacyOwned:true}],old:1,rival:{id,slug:'saisupi',startedAt:initial+1,mode:'default'},safe:null});
+ assert.deepEqual(unexpected,[]);
+ await context.close();
+ }
  console.log(engine.name()+': cold IndexedDB denial retries the original start; read-only home does not create an empty database.');
 }finally{await browser.close();}
