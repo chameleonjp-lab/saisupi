@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {extname,resolve,sep} from 'node:path';
+import {chromium,webkit} from 'playwright';
+
+const engine=process.env.PW_BROWSER==='webkit'?webkit:chromium;
+const root=resolve(new URL('..',import.meta.url).pathname);
+const origin='https://chameleonjp-lab.github.io',path='/saisupi/';
+const three='https://cdn.jsdelivr.net/npm/three@0.185.1/';
+const browser=await engine.launch(engine===chromium?{args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{});
+try {
+ const c=await browser.newContext({viewport:{width:402,height:700},serviceWorkers:'block'});
+ let blockRenderer=true;
+ const named=[],unexpected=[];
+ await c.routeWebSocket('**/*',s=>s.close());
+ await c.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.href.startsWith(three)){
+   const library=resolve(root,'node_modules/three'),file=resolve(library,url.href.slice(three.length).split('?')[0]);
+   if(!file.startsWith(library+sep))return route.abort();
+   return route.fulfill({body:await readFile(file),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});
+  }
+  if(url.origin===origin&&url.pathname==='/chameleonjp_lab/play-start.js'){
+   return route.fulfill({contentType:'text/javascript',body:`
+   export const recordPlayStart=Object.assign(()=>{throw Error('durable receipt required');},{
+    batchOnlyProtocol:1,
+    durable:async(slug,row)=>{(window.counts??=[]).push({slug,...row});return true;}
+   });`});
+  }
+  if(url.hostname.endsWith('.supabase.co')){
+   const headers={'access-control-allow-origin':origin,'access-control-allow-methods':'GET, POST, OPTIONS',
+    'access-control-allow-headers':'apikey, authorization, content-type'};
+   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+   if(url.pathname==='/rest/v1/games')return route.fulfill({json:[{game_slug:'saisupi',is_active:true,score_order:'asc'}],headers});
+   if(url.pathname==='/rest/v1/rpc/record_game_play'&&req.method()==='POST'){
+    const body=req.postDataJSON();named.push(body);
+    return route.fulfill({json:{accepted:true,game_slug:body.p_game_slug,display_name:body.p_display_name,result_type:'play'},headers});
+   }
+   if(req.method()==='GET'||url.pathname==='/rest/v1/rpc/get_best_score_ranking')return route.fulfill({json:[],headers});
+   unexpected.push(url.pathname);return route.abort();
+  }
+  if(url.origin===origin&&url.pathname==='/favicon.ico')return route.fulfill({status:204});
+  if(url.origin!==origin||!url.pathname.startsWith(path))return route.abort();
+  if(blockRenderer&&url.pathname.endsWith('/webgl-game.js'))return route.fulfill({status:503});
+  const file=resolve(root,url.pathname.slice(path.length)||'index.html');
+  if(!file.startsWith(root+sep))return route.abort();
+  try {
+   const body=await readFile(file),types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg'};
+   return route.fulfill({body,contentType:types[extname(file)]||'application/octet-stream'});
+  }catch{return route.fulfill({status:404});}
+ });
+ const open=async()=>{const p=await c.newPage();await p.goto(origin+path);return p;};
+ const count=page=>page.evaluate(()=>window.counts??[]);
+ const bad=await open();
+ assert.deepEqual(await count(bad),[]);
+ await bad.locator('#start-button').click();
+ await bad.locator('#home-error').waitFor({state:'visible'});
+ assert.deepEqual(await count(bad),[],'failed initial renderer must not count');
+ assert.deepEqual(named,[]);
+ await bad.close();
+ blockRenderer=false;
+ const page=await open();
+ assert.deepEqual(await count(page),[]);
+ await page.locator('#start-button').click();
+ await page.waitForFunction(()=>(window.counts??[]).length===1);
+ const [one]=await count(page);
+ assert.equal(one.slug,'saisupi');assert.equal(one.legacyOwned,true);
+ await page.locator('[data-direction=up]').click();
+ await page.locator('#retire-button').click();
+ await page.locator('#result-replay-button').waitFor({state:'visible'});
+ assert.equal((await count(page)).length,1,'move and retire are not new plays');
+ assert.deepEqual(named,[],'an unnamed play must not start a named ranking record');
+ await page.locator('#result-replay-button').click();
+ await page.waitForFunction(()=>(window.counts??[]).length===2);
+ const second=(await count(page))[1];
+ assert.notEqual(one.id,second.id,'replay is a new actual start');
+ await page.locator('#retire-button').click();
+ await page.locator('#result-home-button').click();
+ await page.locator('#player-name-input').fill('Fixture Runner');
+ await page.locator('#start-button').click();
+ await page.waitForFunction(()=>(window.counts??[]).length===3);
+ for(let i=0;i<100&&named.length===0;i++)await new Promise(resolve=>setTimeout(resolve,30));
+ assert.equal(named.length,1,'the named ranking path remains separate and is requested once');
+ assert.equal(named[0].p_display_name,'Fixture Runner');
+ assert.equal(named[0].p_result_type,'play');
+ assert.equal(new Set((await count(page)).map(x=>x.id)).size,3);
+ assert.deepEqual(unexpected,[]);
+ console.log(engine.name()+': actual Saisupi screen counts home/renderer failure 0, guest and replay 1 each, and preserves one named ranking request.');
+}finally {await browser.close();}

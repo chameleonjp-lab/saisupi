@@ -257,16 +257,13 @@ function setResultRecordMessage(text) {
   resultRecordMessage.textContent = text;
 }
 
-const sharedStartCapture = createSaisupiStartCapture();
+const sharedStartCapture = createSaisupiStartCapture({ preserveLegacy: true });
 let lastSharedStartToken;
 function startPlayRecording(name, token) {
-  if (sharedStartCapture.enabled) {
-    if (token === roundToken && token !== lastSharedStartToken) {
-      lastSharedStartToken = token;
-      sharedStartCapture.recordStart();
-    }
-  } else {
-    void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("saisupi")).catch(() => {});
+  if (token !== roundToken) return;
+  if (sharedStartCapture.enabled && token !== lastSharedStartToken) {
+    lastSharedStartToken = token;
+    sharedStartCapture.recordStart();
   }
 
   if (!name || rankingState.token !== token || rankingState.startRequested) return;
