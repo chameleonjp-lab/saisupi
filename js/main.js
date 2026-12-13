@@ -426,13 +426,13 @@ const callbacks = {
   },
   onTick: updateFromSnapshot,
   onReset: updateFromSnapshot,
+  onRendered: completePlayableStart,
   onContextLost: () => {
     phaseStatus.textContent = t('3D復旧待ち');
     showWebGLError(t('3D表示を復旧するまで操作できません'));
   },
   onContextRestored: () => {
     webglErrorPanel.hidden = true;
-    completePlayableStart();
     updateFromSnapshot(game?.getSnapshot());
   },
   onContextRecoveryFailed: () => {
@@ -440,10 +440,7 @@ const callbacks = {
   },
   onVisibilityChange: (isVisible) => {
     soundEffects.handleVisibility(!isVisible);
-    if (isVisible) {
-      completePlayableStart();
-      updateFromSnapshot(game?.getSnapshot());
-    }
+    if (isVisible) updateFromSnapshot(game?.getSnapshot());
   }
 };
 
@@ -475,13 +472,25 @@ async function ensureGame(requestId) {
   }
 }
 
-// An imported renderer can finish while hidden, when move() still rejects input.
-function completePlayableStart() {
-  if (!startPending || !game || app.dataset.screen !== 'playing'
-    || document.hidden || !webglErrorPanel.hidden) return;
+// Render completion, not renderer construction or scheduling, opens each round.
+function completePlayableStart(source) {
+  if (source !== game || !startPending || app.dataset.screen !== 'playing'
+    || document.hidden || !webglErrorPanel.hidden || !loading.hidden) return;
+  const rect = canvas.getBoundingClientRect();
+  const field = stage.getBoundingClientRect();
+  const view = window.visualViewport;
+  const left = Math.max(rect.left, field.left, view?.offsetLeft ?? 0);
+  const top = Math.max(rect.top, field.top, view?.offsetTop ?? 0);
+  const right = Math.min(rect.right, field.right, view ? view.offsetLeft + view.width : innerWidth);
+  const bottom = Math.min(rect.bottom, field.bottom, view ? view.offsetTop + view.height : innerHeight);
+  if (right <= left || bottom <= top || getComputedStyle(canvas).opacity === '0') return;
+  const reachable = [0.5, 0.25, 0.75].some(x => [0.5, 0.25, 0.75].some(y =>
+    document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y) === canvas));
+  if (!reachable) return;
   startPending = false;
   retireButton.disabled = false;
   startPlayRecording(currentPlayerName, roundToken);
+  return true;
 }
 
 async function startGame() {
@@ -511,7 +520,6 @@ async function startGame() {
     setHomeError(t('3D表示を開始できませんでした。通信状態を確認してください'));
     return;
   }
-  completePlayableStart();
 }
 
 function retireGame() {
@@ -539,11 +547,10 @@ function replayGame() {
   showGame(currentPlayerName);
   game.reset();
   game.setActive(true);
-  completePlayableStart();
 }
 
 function requestMove(direction) {
-  if (!game || app.dataset.screen !== 'playing' || !webglErrorPanel.hidden) return;
+  if (startPending || !game || app.dataset.screen !== 'playing' || !webglErrorPanel.hidden) return;
   const button = directionButtons.find(
     (candidate) => candidate.dataset.direction === direction
   );
@@ -559,7 +566,7 @@ function isEditableTarget(target) {
 
 stage.addEventListener('pointerdown', (event) => {
   if (
-    event.target.closest('[data-direction]')
+    startPending || event.target.closest('[data-direction]')
     || app.dataset.screen !== 'playing'
     || !webglErrorPanel.hidden
   ) return;

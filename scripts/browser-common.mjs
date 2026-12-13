@@ -31,7 +31,7 @@ const type = process.env.PW_BROWSER === 'webkit' ? webkit : chromium;
 const browser = await type.launch(process.env.CHROMIUM_PATH && type === chromium ? {executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']} : {});
 const fixture = `export class WebGLSaisupi {
  constructor(canvas,callbacks){this.callbacks=callbacks;this.snapshot={phase:'RUNNING',elapsedMs:12340,scoreCentiseconds:1234,completedTargetCount:0,targetCount:10,targetTimings:[]};window.fixture=this;}
- setActive(value){this.active=value;}getSnapshot(){return this.snapshot;}dispose(){}resize(){}reset(){this.snapshot={...this.snapshot,scoreCentiseconds:1234,completedTargetCount:0};}setSize(){}
+ setActive(value){this.active=value;if(value)queueMicrotask(()=>this.callbacks.onRendered(this));}getSnapshot(){return this.snapshot;}dispose(){}resize(){}reset(){this.snapshot={...this.snapshot,scoreCentiseconds:1234,completedTargetCount:0};}setSize(){}
  finish(){this.snapshot={...this.snapshot,elapsedMs:this.snapshot.scoreCentiseconds*10,phase:'FINISHED',completedTargetCount:10,targetTimings:Array.from({length:10},(_,i)=>({index:i+1,completed:true,scoreCentiseconds:i===9?this.snapshot.scoreCentiseconds:Math.floor(this.snapshot.scoreCentiseconds*(i+1)/10)}))};this.callbacks.onFinished({snapshot:this.snapshot});}
 }`;
 try {

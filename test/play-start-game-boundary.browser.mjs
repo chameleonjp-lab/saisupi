@@ -5,7 +5,7 @@ import {chromium,webkit} from 'playwright';
 
 const engine=process.env.PW_BROWSER==='webkit'?webkit:chromium;
 const root=resolve(new URL('..',import.meta.url).pathname);
-const origin='https://chameleonjp-lab.github.io',path='/saisupi/';
+const origin='https://chameleonjp.com',path='/saisupi/';
 const three='https://cdn.jsdelivr.net/npm/three@0.185.1/';
 const browser=await engine.launch(engine===chromium?{args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{});
 try {
@@ -59,9 +59,49 @@ try {
  assert.deepEqual(named,[]);
  await bad.close();
  blockRenderer=false;
+ // Hold only the game's RAF callback. Keep Playwright and the browser clock live.
+ const holdFirstFrame=async p=>p.evaluate(async()=>{
+   const {WebGLSaisupi}=await import('./js/webgl-game.js');
+   const animate=WebGLSaisupi.prototype.animate;
+   WebGLSaisupi.prototype.animate=function(){
+     if(window.holdFrame){window.heldGame=this;return;}
+     return animate.call(this);
+   };
+   window.holdFrame=true;
+ });
+ const failed=await open();
+ await holdFirstFrame(failed);
+ await failed.locator('#player-name-input').fill('No Draw');
+ await failed.locator('#start-button').click();
+ await failed.waitForFunction(()=>!!window.heldGame);
+ await failed.evaluate(()=>{
+   window.heldGame.renderer.render=()=>{throw Error('fixture first render failure');};
+   window.holdFrame=false;
+   window.heldGame.requestFrame();
+ });
+ await failed.locator('#webgl-error-panel').waitFor({state:'visible'});
+ assert.equal(await failed.locator('#retire-button').isDisabled(),true);
+ assert.deepEqual(await count(failed),[]);
+ assert.deepEqual(named,[]);
+ await failed.close();
  const page=await open();
+ await holdFirstFrame(page);
  assert.deepEqual(await count(page),[]);
  await page.locator('#start-button').click();
+ await page.waitForFunction(()=>!!window.heldGame);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ await page.locator('[data-direction=up]').click();
+ assert.equal(await page.evaluate(()=>window.heldGame.session.busy),false);
+ assert.deepEqual(await count(page),[]);
+ await page.evaluate(()=>{
+   document.querySelector('#game-canvas').style.display='none';
+   window.holdFrame=false;
+   window.heldGame.requestFrame();
+ });
+ await page.waitForFunction(()=>window.heldGame.renderer.info.render.frame>=2);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ assert.deepEqual(await count(page),[]);
+ await page.evaluate(()=>document.querySelector('#game-canvas').style.removeProperty('display'));
  await page.waitForFunction(()=>(window.counts??[]).length===1);
  const [one]=await count(page);
  assert.equal(one.slug,'saisupi');assert.equal(one.legacyOwned,true);
@@ -70,7 +110,12 @@ try {
  await page.locator('#result-replay-button').waitFor({state:'visible'});
  assert.equal((await count(page)).length,1,'move and retire are not new plays');
  assert.deepEqual(named,[],'an unnamed play must not start a named ranking record');
+ await page.evaluate(()=>{window.holdFrame=true;window.heldGame=null;});
  await page.locator('#result-replay-button').click();
+ await page.waitForFunction(()=>!!window.heldGame);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ assert.equal((await count(page)).length,1);
+ await page.evaluate(()=>{window.holdFrame=false;window.heldGame.requestFrame();});
  await page.waitForFunction(()=>(window.counts??[]).length===2);
  const second=(await count(page))[1];
  assert.notEqual(one.id,second.id,'replay is a new actual start');
@@ -108,8 +153,8 @@ try {
    document.dispatchEvent(new Event('visibilitychange'));
    document.dispatchEvent(new Event('visibilitychange'));
  });
- assert.equal(await page.locator('#retire-button').isEnabled(),true);
  await page.waitForFunction(()=>(window.counts??[]).length===3);
+ assert.equal(await page.locator('#retire-button').isEnabled(),true);
  await page.evaluate(()=>{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});
    document.dispatchEvent(new Event('visibilitychange'));
