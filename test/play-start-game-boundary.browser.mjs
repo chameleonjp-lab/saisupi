@@ -86,6 +86,12 @@ try {
  await failed.close();
  const page=await open();
  await holdFirstFrame(page);
+ // Same context: the failed draw saved the preference, not a play.
+ const player=page.locator('#player-name-input');
+ assert.equal(await player.inputValue(),'No Draw');
+ await player.fill('');
+ assert.equal(await player.inputValue(),'');
+ assert.deepEqual(named,[]);
  assert.deepEqual(await count(page),[]);
  await page.locator('#start-button').click();
  await page.waitForFunction(()=>!!window.heldGame);
@@ -119,6 +125,7 @@ try {
  await page.waitForFunction(()=>(window.counts??[]).length===2);
  const second=(await count(page))[1];
  assert.notEqual(one.id,second.id,'replay is a new actual start');
+ assert.deepEqual(named,[],'an anonymous replay must not submit a named start');
  await page.locator('#retire-button').click();
  await page.locator('#result-home-button').click();
  await page.locator('#player-name-input').fill('Fixture Runner');
