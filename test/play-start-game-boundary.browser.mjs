@@ -77,8 +77,46 @@ try {
  await page.locator('#retire-button').click();
  await page.locator('#result-home-button').click();
  await page.locator('#player-name-input').fill('Fixture Runner');
- await page.locator('#start-button').click();
+ // Cached import still yields. Invalidate before that continuation runs;
+ // pageshow while hidden must not revive this request or the prior game.
+ const interrupt=async replace=>page.locator('#start-button').evaluate((button,replace)=>{
+   button.click();
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   window.dispatchEvent(new Event('pagehide'));
+   window.dispatchEvent(new Event('pageshow'));
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+   if(replace){
+     button.click();
+     Object.defineProperty(document,'hidden',{configurable:true,value:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+   }
+ },replace);
+ await interrupt(false);
+ assert.equal(await page.locator('#start-button').isVisible(),true);
+ assert.equal((await count(page)).length,2);
+ assert.deepEqual(named,[]);
+ await interrupt(true);
+ await page.locator('#loading').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#game-screen').isVisible(),true);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true,'not playable yet');
+ assert.equal((await count(page)).length,2);
+ assert.deepEqual(named,[]);
+ await page.evaluate(()=>{
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal(await page.locator('#retire-button').isEnabled(),true);
  await page.waitForFunction(()=>(window.counts??[]).length===3);
+ await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal((await count(page)).length,3,'the existing game is not a new start');
  for(let i=0;i<100&&named.length===0;i++)await new Promise(resolve=>setTimeout(resolve,30));
  assert.equal(named.length,1,'the named ranking path remains separate and is requested once');
  assert.equal(named[0].p_display_name,'Fixture Runner');

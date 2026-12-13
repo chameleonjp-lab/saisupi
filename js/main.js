@@ -432,6 +432,7 @@ const callbacks = {
   },
   onContextRestored: () => {
     webglErrorPanel.hidden = true;
+    completePlayableStart();
     updateFromSnapshot(game?.getSnapshot());
   },
   onContextRecoveryFailed: () => {
@@ -439,7 +440,10 @@ const callbacks = {
   },
   onVisibilityChange: (isVisible) => {
     soundEffects.handleVisibility(!isVisible);
-    if (isVisible) updateFromSnapshot(game?.getSnapshot());
+    if (isVisible) {
+      completePlayableStart();
+      updateFromSnapshot(game?.getSnapshot());
+    }
   }
 };
 
@@ -471,6 +475,15 @@ async function ensureGame(requestId) {
   }
 }
 
+// An imported renderer can finish while hidden, when move() still rejects input.
+function completePlayableStart() {
+  if (!startPending || !game || app.dataset.screen !== 'playing'
+    || document.hidden || !webglErrorPanel.hidden) return;
+  startPending = false;
+  retireButton.disabled = false;
+  startPlayRecording(currentPlayerName, roundToken);
+}
+
 async function startGame() {
   if (game || startPending) return;
   const name = capturePlayerName();
@@ -486,7 +499,6 @@ async function startGame() {
   const requestId = startGate.begin();
   roundToken += 1;
   rankingState = createRankingState(name);
-  const token = roundToken;
   currentPlayerName = name;
   startPending = true;
   setHomeError();
@@ -494,14 +506,12 @@ async function startGame() {
   loading.hidden = false;
   const ready = await ensureGame(requestId);
   if (!startGate.isCurrent(requestId) || app.dataset.screen !== 'playing') return;
-  startPending = false;
-  retireButton.disabled = false;
   if (!ready) {
     showHome();
     setHomeError(t('3D表示を開始できませんでした。通信状態を確認してください'));
     return;
   }
-  startPlayRecording(name, token);
+  completePlayableStart();
 }
 
 function retireGame() {
@@ -523,13 +533,13 @@ function replayGame() {
   startGate.invalidate();
   roundToken += 1;
   rankingState = createRankingState();
-  const token = roundToken;
+  startPending = true;
   latestResult = null;
   clearResultImage();
   showGame(currentPlayerName);
   game.reset();
   game.setActive(true);
-  startPlayRecording(currentPlayerName, token);
+  completePlayableStart();
 }
 
 function requestMove(direction) {
