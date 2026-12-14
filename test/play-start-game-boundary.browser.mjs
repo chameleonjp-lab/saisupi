@@ -5,7 +5,7 @@ import {chromium,webkit} from 'playwright';
 
 const engine=process.env.PW_BROWSER==='webkit'?webkit:chromium;
 const root=resolve(new URL('..',import.meta.url).pathname);
-const origin='https://chameleonjp-lab.github.io',path='/saisupi/';
+const origin='https://chameleonjp.com',path='/saisupi/';
 const three='https://cdn.jsdelivr.net/npm/three@0.185.1/';
 const browser=await engine.launch(engine===chromium?{args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{});
 try {
@@ -59,9 +59,55 @@ try {
  assert.deepEqual(named,[]);
  await bad.close();
  blockRenderer=false;
+ // Hold only the game's RAF callback. Keep Playwright and the browser clock live.
+ const holdFirstFrame=async p=>p.evaluate(async()=>{
+   const {WebGLSaisupi}=await import('./js/webgl-game.js');
+   const animate=WebGLSaisupi.prototype.animate;
+   WebGLSaisupi.prototype.animate=function(){
+     if(window.holdFrame){window.heldGame=this;return;}
+     return animate.call(this);
+   };
+   window.holdFrame=true;
+ });
+ const failed=await open();
+ await holdFirstFrame(failed);
+ await failed.locator('#player-name-input').fill('No Draw');
+ await failed.locator('#start-button').click();
+ await failed.waitForFunction(()=>!!window.heldGame);
+ await failed.evaluate(()=>{
+   window.heldGame.renderer.render=()=>{throw Error('fixture first render failure');};
+   window.holdFrame=false;
+   window.heldGame.requestFrame();
+ });
+ await failed.locator('#webgl-error-panel').waitFor({state:'visible'});
+ assert.equal(await failed.locator('#retire-button').isDisabled(),true);
+ assert.deepEqual(await count(failed),[]);
+ assert.deepEqual(named,[]);
+ await failed.close();
  const page=await open();
+ await holdFirstFrame(page);
+ // Same context: the failed draw saved the preference, not a play.
+ const player=page.locator('#player-name-input');
+ assert.equal(await player.inputValue(),'No Draw');
+ await player.fill('');
+ assert.equal(await player.inputValue(),'');
+ assert.deepEqual(named,[]);
  assert.deepEqual(await count(page),[]);
  await page.locator('#start-button').click();
+ await page.waitForFunction(()=>!!window.heldGame);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ await page.locator('[data-direction=up]').click();
+ assert.equal(await page.evaluate(()=>window.heldGame.session.busy),false);
+ assert.deepEqual(await count(page),[]);
+ await page.evaluate(()=>{
+   document.querySelector('#game-canvas').style.display='none';
+   window.holdFrame=false;
+   window.heldGame.requestFrame();
+ });
+ await page.waitForFunction(()=>window.heldGame.renderer.info.render.frame>=2);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ assert.deepEqual(await count(page),[]);
+ await page.evaluate(()=>document.querySelector('#game-canvas').style.removeProperty('display'));
  await page.waitForFunction(()=>(window.counts??[]).length===1);
  const [one]=await count(page);
  assert.equal(one.slug,'saisupi');assert.equal(one.legacyOwned,true);
@@ -70,15 +116,59 @@ try {
  await page.locator('#result-replay-button').waitFor({state:'visible'});
  assert.equal((await count(page)).length,1,'move and retire are not new plays');
  assert.deepEqual(named,[],'an unnamed play must not start a named ranking record');
+ await page.evaluate(()=>{window.holdFrame=true;window.heldGame=null;});
  await page.locator('#result-replay-button').click();
+ await page.waitForFunction(()=>!!window.heldGame);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true);
+ assert.equal((await count(page)).length,1);
+ await page.evaluate(()=>{window.holdFrame=false;window.heldGame.requestFrame();});
  await page.waitForFunction(()=>(window.counts??[]).length===2);
  const second=(await count(page))[1];
  assert.notEqual(one.id,second.id,'replay is a new actual start');
+ assert.deepEqual(named,[],'an anonymous replay must not submit a named start');
  await page.locator('#retire-button').click();
  await page.locator('#result-home-button').click();
  await page.locator('#player-name-input').fill('Fixture Runner');
- await page.locator('#start-button').click();
+ // Cached import still yields. Invalidate before that continuation runs;
+ // pageshow while hidden must not revive this request or the prior game.
+ const interrupt=async replace=>page.locator('#start-button').evaluate((button,replace)=>{
+   button.click();
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   window.dispatchEvent(new Event('pagehide'));
+   window.dispatchEvent(new Event('pageshow'));
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+   if(replace){
+     button.click();
+     Object.defineProperty(document,'hidden',{configurable:true,value:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+   }
+ },replace);
+ await interrupt(false);
+ assert.equal(await page.locator('#start-button').isVisible(),true);
+ assert.equal((await count(page)).length,2);
+ assert.deepEqual(named,[]);
+ await interrupt(true);
+ await page.locator('#loading').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#game-screen').isVisible(),true);
+ assert.equal(await page.locator('#retire-button').isDisabled(),true,'not playable yet');
+ assert.equal((await count(page)).length,2);
+ assert.deepEqual(named,[]);
+ await page.evaluate(()=>{
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
  await page.waitForFunction(()=>(window.counts??[]).length===3);
+ assert.equal(await page.locator('#retire-button').isEnabled(),true);
+ await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal((await count(page)).length,3,'the existing game is not a new start');
  for(let i=0;i<100&&named.length===0;i++)await new Promise(resolve=>setTimeout(resolve,30));
  assert.equal(named.length,1,'the named ranking path remains separate and is requested once');
  assert.equal(named[0].p_display_name,'Fixture Runner');

@@ -806,6 +806,7 @@ export class WebGLSaisupi {
 
   setActive(active) {
     this.renderActive = Boolean(active);
+    this.awaitingFirstFrame = this.renderActive;
     if (!this.renderActive) {
       this.cancelFrame();
       return;
@@ -1374,7 +1375,20 @@ export class WebGLSaisupi {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch (error) {
+      if (!this.awaitingFirstFrame) throw error;
+      console.error(error);
+      this.contextLost = true;
+      this.callbacks.onContextRecoveryFailed?.();
+      return;
+    }
+    if (this.awaitingFirstFrame) {
+      const gl = this.renderer.getContext();
+      if (!gl.isContextLost() && gl.drawingBufferWidth && gl.drawingBufferHeight
+        && this.callbacks.onRendered?.(this)) this.awaitingFirstFrame = false;
+    }
     this.requestFrame();
   }
 
